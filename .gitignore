@@ -1,0 +1,6 @@
+# Automatic backups stay on this computer
+backups/
+__pycache__/
+# Manufacturer's files: not ours to distribute, and not used by the app
+ABM066_manual.pdf
+CIDOO*

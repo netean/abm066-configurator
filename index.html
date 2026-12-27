@@ -1,0 +1,194 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ABM066 keymap</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#eceae6,#1b1c1f);--panel:light-dark(#fbfaf8,#25272b);
+--case:light-dark(#cfccc5,#111214);--cap:light-dark(#fff,#3a3d43);--mod:light-dark(#dedbd4,#2d2f34);
+--ink:light-dark(#222,#eee);--dim:light-dark(#66635d,#a0a3aa);--line:light-dark(#bdb9b0,#4a4d54);
+--accent:light-dark(#b3401f,#ff8a62);--on-accent:light-dark(#fff,#1b1c1f)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+main{max-width:1180px;margin:auto;padding:20px}
+header,.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+h1{font-size:19px;margin:0 8px 0 0}
+#status{color:var(--dim);margin-right:auto}
+button,input,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 11px}
+button{cursor:pointer}button:hover:not(:disabled){border-color:var(--accent)}
+button:disabled{opacity:.45;cursor:default}
+button[aria-pressed=true],.primary:not(:disabled){background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.bar{margin:18px 0 10px}.bar .gap{margin-left:auto}
+#board{display:block;width:100%;height:auto;background:var(--case);border-radius:14px}
+.key{cursor:pointer;outline:none}
+.key rect{fill:var(--cap);stroke:var(--line);stroke-width:.02}
+.key.mod rect{fill:var(--mod)}
+.key text{fill:var(--ink);text-anchor:middle;dominant-baseline:central;font-size:.27px;pointer-events:none}
+.key.off text{fill:var(--dim)}
+.key:hover rect,.key:focus-visible rect{stroke:var(--accent);stroke-width:.05}
+.key.changed rect{stroke:var(--accent);stroke-width:.05;stroke-dasharray:.12 .08}
+.key.sel rect{fill:var(--accent);stroke:var(--accent)}.key.sel text{fill:var(--on-accent)}
+.deco{fill:none;stroke:var(--line);stroke-width:.03}.cap{fill:var(--dim);font-size:.22px;text-anchor:middle}
+#msg{min-height:1.5em;margin:10px 0}#msg.err{color:var(--accent);font-weight:600}
+#picker{background:var(--panel);border-radius:10px;padding:14px}
+#picker h2{font-size:15px;margin:0 auto 0 0}
+#groups{display:grid;gap:12px;margin-top:12px}
+#groups h3{font-size:13px;color:var(--dim);margin:0 0 5px;font-weight:600}
+#groups div{display:flex;flex-wrap:wrap;gap:5px}
+#groups button{padding:4px 9px;min-width:38px;background:var(--bg)}
+fieldset{border:0;padding:0;margin:0;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+legend{float:left;margin-right:4px;color:var(--dim)}
+</style>
+<main>
+<header><h1>CIDOO ABM066</h1><span id="status">Connecting…</span>
+<label>Key labels <select id="locale"></select></label>
+<button id="clock">Set display clock</button><button id="reload">Reload</button></header>
+<div class="bar"><span id="layers" class="bar" style="margin:0" role="group" aria-label="Layer"></span>
+<button id="load" class="gap">Open file</button><button id="save">Save file</button>
+<button id="undo">Undo</button><button id="write" class="primary">Write to keyboard</button></div>
+<svg id="board" viewBox="-.95 -.45 20.2 7" role="group" aria-label="Keyboard layout"></svg>
+<p id="msg" role="status"></p>
+<section id="picker"><div class="bar" style="margin:0"><h2 id="current">Select a key above</h2>
+<label>Find <input id="find" type="search" size="14"></label>
+<label>Hex <input id="hex" size="7" placeholder="0x0004"></label><button id="sethex">Assign</button></div>
+<fieldset style="margin-top:10px"><legend>Hold with key:</legend>
+<label><input type="checkbox" class="m" value="256"> Ctrl</label><label><input type="checkbox" class="m" value="512"> Shift</label>
+<label><input type="checkbox" class="m" value="1024"> Alt</label><label><input type="checkbox" class="m" value="2048"> Super</label></fieldset>
+<div id="groups"></div></section>
+<input id="file" type="file" accept=".json" hidden>
+</main>
+<script>
+const $=s=>document.querySelector(s), SVG='http://www.w3.org/2000/svg';
+// ---- Physical layout, measured from the drawing in the manual.
+// The vendor JSON draws T and G on the wrong half. [row, col, x, width], in key units.
+const straight=[
+ [0,[[1,0,0]]],[1.02,[[2,0,-.24]]],[2.04,[[3,0,-.48]]],
+ [.3,[[1,1,1.3],[1,2,2.3],[1,3,3.3],[1,12,12.9],[1,13,13.9],[1,14,14.9,2]]],
+ [1.3,[[2,1,1.1,1.5],[2,2,2.6],[2,11,12.55],[2,12,13.55],[2,13,14.55],[2,14,15.55,1.5]]],
+ [2.3,[[3,1,.85,1.75],[3,2,2.6],[3,11,12.9],[3,13,13.9],[3,14,14.9,2.25]]],
+ [3.3,[[4,1,.6,2.25],[4,2,2.85],[4,11,12.65],[4,13,13.65],[4,14,14.65,1.75],[3,15,16.4]]],
+ [4.3,[[5,1,.6,1.5],[5,13,15.4],[5,14,16.4],[5,15,17.4]]]];
+const run=(r,c0,n,x)=>Array.from({length:n},(_,i)=>[r,c0+i,x+i]);
+const halves=[ // [centre of the first key in the top row, angle, rows]
+ [4.93,.94,10,[run(1,4,4,0),run(2,3,4,-.57),run(3,3,4,-.41),run(4,3,4,0),[[5,3,-.04,1.25],[5,5,1.21,2.25],[5,6,3.46]]]],
+ [9.35,1.37,-10,[run(1,8,4,0),run(2,7,4,-.5),run(3,7,4,-.34),run(4,7,4,-.73),[[5,8,-.77,2.75],[5,10,1.98,1.25]]]]];
+const KEYS=[];
+for(const [y,ks] of straight)for(const [r,c,x,w=1] of ks)KEYS.push({r,c,x,y,w});
+for(const [cx,cy,a,rows] of halves)rows.forEach((ks,i)=>ks.forEach(([r,c,x,w=1])=>KEYS.push({r,c,x:x-.5,y:i-.5,w,t:`translate(${cx} ${cy}) rotate(${a})`})));
+KEYS.push({r:7,c:0,x:16.95,y:-.3,w:.68,h:.62,n:'Knob left'},{r:1,c:15,x:17.66,y:-.3,w:.68,h:.62,n:'Knob press'},{r:7,c:1,x:18.37,y:-.3,w:.68,h:.62,n:'Knob right'});
+// ---- VIA v9 keycodes: [code, label, search words]
+const seq=(start,s)=>s.split(' ').map((l,i)=>[start+i,l]);
+const GROUPS={
+'Letters and numbers':[...seq(4,'A B C D E F G H I J K L M N O P Q R S T U V W X Y Z 1 2 3 4 5 6 7 8 9 0'),...seq(0x2d,'- = [ ] \\'),[0x32,'ISO #','nuhs'],...seq(0x33,"; ' ` , . /"),[0x64,'ISO \\','nubs']],
+'Editing and navigation':[[0x28,'Enter','return'],[0x29,'Esc','escape'],[0x2a,'Bksp','backspace'],[0x2b,'Tab'],[0x2c,'Space'],[0x39,'Caps','caps lock'],[0x49,'Ins','insert'],[0x4c,'Del','delete'],[0x4a,'Home'],[0x4d,'End'],[0x4b,'PgUp','page up'],[0x4e,'PgDn','page down'],[0x50,'←','left arrow'],[0x51,'↓','down arrow'],[0x52,'↑','up arrow'],[0x4f,'→','right arrow'],[0x46,'PrtSc','print screen'],[0x47,'ScrLk','scroll lock'],[0x48,'Pause'],[0x65,'Menu','app context']],
+'Modifiers':[[0xe0,'L Ctrl'],[0xe1,'L Shift'],[0xe2,'L Alt'],[0xe3,'L Super','win gui command'],[0xe4,'R Ctrl'],[0xe5,'R Shift'],[0xe6,'R Alt','altgr'],[0xe7,'R Super','win gui command']],
+'Function keys':[...seq(0x3a,'F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12'),...seq(0x68,'F13 F14 F15 F16 F17 F18 F19 F20 F21 F22 F23 F24')],
+'Media and system':[[0xa8,'Mute'],[0xa9,'Vol +','volume up'],[0xaa,'Vol −','volume down'],[0xae,'Play','pause'],[0xab,'Next','track'],[0xac,'Prev','previous track'],[0xad,'Stop'],[0xbd,'Bright +','screen brightness'],[0xbe,'Bright −','screen brightness'],[0xb2,'Calc','calculator'],[0xb1,'Mail'],[0xb5,'WWW home'],[0xb6,'WWW back'],[0xb7,'WWW fwd'],[0xb4,'Search'],[0xa6,'Sleep'],[0xa7,'Wake']],
+'Numpad':[[0x53,'NumLk'],...seq(0x54,'KP/ KP* KP- KP+ KPEnt KP1 KP2 KP3 KP4 KP5 KP6 KP7 KP8 KP9 KP0 KP.'),[0x67,'KP=']],
+'Layers (hold = active while held, toggle = on/off)':[[0x5f10,'Fn','fn1 mo13 layer 1'],[0x5f11,'Fn2','mo23 layer 2'],[0x5101,'Hold L1'],[0x5102,'Hold L2'],[0x5103,'Hold L3'],[0x5300,'Toggle L0'],[0x5301,'Toggle L1'],[0x5302,'Toggle L2'],[0x5303,'Toggle L3']],
+'Keyboard functions':[...['2.4G','BT 1','BT 2','BT 3','Win mode','Mac mode','Desk −','Desk +','Screen set','Logo mode','Logo colour','Screen on/off'].map((l,i)=>[0x5f80+i,l,'bluetooth display oled light']),[0x5cc2,'RGB on/off'],[0x5cc3,'RGB next'],[0x5cc4,'RGB prev'],[0x5cc5,'Hue +'],[0x5cc6,'Hue −'],[0x5cc7,'Sat +'],[0x5cc8,'Sat −'],[0x5cc9,'Light +','brightness'],[0x5cca,'Light −','brightness'],[0x5ccb,'RGB fast'],[0x5ccc,'RGB slow'],[0x5c00,'Reset','factory reset hold 3 seconds']],
+'Special':[[1,'Transparent','use the layer below'],[0,'Nothing','no key disable off']]};
+// ---- Language layouts. The keyboard sends key positions; the desktop's layout decides
+// the symbol. To add one: plain/shift/altgr give the symbols that differ from US, and
+// keys lists what to offer in the palette (these replace the generic ISO keys).
+const S=0x200, ALTGR=0x1400;
+const LOCALES={
+us:{name:'US',plain:{},shift:Object.fromEntries([...'!@#$%^&*()'].map((s,i)=>[0x1e+i,s]).concat([...'_+{}|'].map((s,i)=>[0x2d+i,s]),[...':"~<>?'].map((s,i)=>[0x33+i,s]))),altgr:{}},
+uk:{name:'UK ISO',
+ plain:{0x31:'#',0x32:'#',0x64:'\\'},
+ shift:{0x1f:'"',0x20:'£',0x31:'~',0x32:'~',0x34:'@',0x35:'¬',0x64:'|'},
+ altgr:{0x21:'€'},
+ keys:[[0x64,'\\ |','iso backslash pipe nubs, left of Z on a UK board'],[0x32,'# ~','iso hash tilde nuhs, beside Enter on a UK board'],
+  [S|0x64,'|','pipe bar'],[S|0x32,'~','tilde'],[S|0x20,'£','pound sterling'],[S|0x34,'@','at'],[S|0x1f,'"','double quote'],[S|0x35,'¬','not sign'],[ALTGR|0x21,'€','euro, sent as AltGr+4']]}};
+let locale=LOCALES.us;
+const NAMES=new Map(Object.values(GROUPS).flat().map(([c,l])=>[c,l]));
+const label=c=>locale.plain[c]??NAMES.get(c);
+const symbol=c=>{const m=c&0xff00,b=c&255;return m===S||m===0x1200?locale.shift[b]??LOCALES.us.shift[b]:m===ALTGR?locale.altgr[b]:undefined};
+function groups(){
+ if(!locale.keys)return Object.entries(GROUPS);
+ const own=new Set(locale.keys.map(k=>k[0])),out=Object.entries(GROUPS).map(([t,ks])=>[t,ks.filter(k=>!own.has(k[0]))]);
+ out.splice(1,0,[locale.name+' keys',locale.keys]);return out}
+function name(c){
+ if(c===0)return '';if(c===1)return '▽';if(label(c))return label(c);if(symbol(c))return symbol(c);
+ if(c>=0x100&&c<0x2000){const b=c&255,m=c>>8;
+  const p=[[1,'C'],[2,'S'],[4,'A'],[8,'G']].filter(([f])=>m&f).map(x=>x[1]).join('');return (m&16?'R':'')+p+'+'+(label(b)||hex(b))}
+ if(c>=0x4000&&c<0x5000)return `L${c>>8&15}/${name(c&255)}`;
+ if(c>=0x5f12&&c<=0x5f21)return 'Macro '+(c-0x5f12);
+ return hex(c)}
+const hex=c=>'0x'+c.toString(16).padStart(4,'0');
+const describe=c=>c===0?'nothing':c===1?'transparent (uses the layer below)':name(c);
+// ---- State
+let saved=null,map=null,layer=0,sel=null,history=[],busy=false;
+const say=(t,err)=>{$('#msg').textContent=t;$('#msg').className=err?'err':''};
+const pending=()=>{const o=[];if(map)map.forEach((L,l)=>L.forEach((R,r)=>R.forEach((code,c)=>{if(code!==saved[l][r][c])o.push({layer:l,row:r,col:c,code})})));return o};
+async function api(path,body){
+ let r;try{r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})}
+ catch{throw Error('The abm066.py server is not running.')}
+ const j=await r.json();if(!r.ok)throw Error(j.error);return j}
+async function task(f){if(busy)return;busy=true;draw();try{await f()}catch(e){say(e.message,true)}busy=false;draw()}
+async function load(){
+ try{const k=await api('/api/keymap');saved=k.layers;map=structuredClone(saved);history=[];layer=Math.min(layer,map.length-1);
+  $('#status').textContent=`Connected by ${k.connection}`}
+ catch(e){$('#status').textContent='Not connected';throw e}}
+function assign(code){
+ if(!sel)return say('Select a key on the board first.');
+ if(busy||!map)return;
+ $('#reload').dataset.sure='';history.push(structuredClone(map));map[layer][sel.r][sel.c]=code;say('');draw()}
+// ---- Drawing
+const el=(n,a,p)=>{const e=document.createElementNS(SVG,n);for(const k in a)e.setAttribute(k,a[k]);p?.append(e);return e};
+const board=$('#board');
+for(const k of KEYS){
+ const h=k.h||1,g=el('g',{class:'key',tabindex:0,role:'button',...(k.t&&{transform:k.t})},board);
+ el('rect',{x:k.x+.03,y:k.y+.03,width:k.w-.06,height:h-.06,rx:.12},g);
+ k.text=el('text',{x:k.x+k.w/2,y:k.y+h/2},g);k.title=el('title',{},g);k.g=g;
+ const pick=()=>{sel=k;draw()};g.onclick=pick;
+ g.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick()}};
+}
+el('text',{x:18,y:.62,class:'cap'},board).textContent='knob: ⟲ press ⟳';
+el('rect',{x:17.4,y:1.4,width:1,height:1.6,rx:.12,class:'deco'},board);
+el('text',{x:17.9,y:2.27,class:'cap'},board).textContent='display';
+function draw(){
+ for(const k of KEYS){
+  const c=map?map[layer][k.r][k.c]:0,l=map?name(c):'';k.text.textContent=l;
+  k.text.style.fontSize=Math.min(k.h?.22:.3,(k.w-.12)/Math.max(1,l.length)/.58)+'px';
+  k.g.setAttribute('class','key'+(k===sel?' sel':'')+(c<2?' off':'')+(c>0x38||(c>0x27&&c<0x2d)?' mod':'')+(map&&c!==saved[layer][k.r][k.c]?' changed':''));
+  const d=map?`${k.n?k.n+': ':''}${describe(c)} — ${hex(c)}, matrix ${k.r},${k.c}`:'';k.title.textContent=d;k.g.setAttribute('aria-label',d)}
+ const n=pending().length;
+ $('#write').textContent=n?`Write ${n} change${n>1?'s':''} to keyboard`:'Write to keyboard';
+ $('#write').disabled=busy||!n;$('#undo').disabled=busy||!history.length;$('#save').disabled=$('#load').disabled=busy||!map;
+ $('#clock').disabled=$('#reload').disabled=busy;
+ $('#current').textContent=sel&&map?`Layer ${layer}, ${sel.n||`key ${sel.r},${sel.c}`}: ${describe(map[layer][sel.r][sel.c])}`:'Select a key above';
+ $('#layers').replaceChildren(...(map||[]).map((_,i)=>{const b=document.createElement('button');b.textContent=['Layer 0 (base)','Layer 1 (Fn)'][i]||'Layer '+i;b.setAttribute('aria-pressed',i===layer);b.onclick=()=>{layer=i;draw()};return b}))}
+function palette(){
+ const q=$('#find').value.trim().toLowerCase();
+ $('#groups').replaceChildren(...groups().flatMap(([title,ks])=>{
+  const hit=ks.filter(([c,l,w=''])=>!q||(l+' '+(label(c)??'')+' '+w).toLowerCase().includes(q));if(!hit.length)return[];
+  const s=document.createElement('section'),h=document.createElement('h3'),d=document.createElement('div');h.textContent=title;
+  for(const [c,l0,w] of hit){const l=locale.keys?.some(k=>k[0]===c)?l0:label(c),b=document.createElement('button');b.textContent=l;b.title=[w,hex(c)].filter(Boolean).join(' — ');
+   b.onclick=()=>{const m=[...document.querySelectorAll('.m:checked')].reduce((a,x)=>a|+x.value,0);
+    if(m&&(c<4||c>0xa4))return say(`"${l}" can't be combined with held modifiers. Untick them first.`,true);assign(m|c)};d.append(b)}
+  s.append(h,d);return[s]}))}
+// ---- Actions
+$('#find').oninput=palette;
+const setLocale=id=>{if(!Object.hasOwn(LOCALES,id))id='us';locale=LOCALES[id];$('#locale').value=id;palette();draw()};
+$('#locale').append(...Object.entries(LOCALES).map(([id,l])=>new Option(l.name,id)));
+$('#locale').onchange=e=>{localStorage.setItem('labels',e.target.value);setLocale(e.target.value)};
+$('#sethex').onclick=()=>{const t=$('#hex').value.trim();/^(0x)?[0-9a-f]{1,4}$/i.test(t)?assign(parseInt(t,16)):say('Enter a hex keycode such as 0x0004.',true)};
+$('#undo').onclick=()=>{map=history.pop();draw()};
+$('#reload').onclick=()=>{if(pending().length&&$('#reload').dataset.sure!=='1'){$('#reload').dataset.sure='1';return say('Reloading discards your unwritten changes. Press Reload again to confirm.',true)}
+ $('#reload').dataset.sure='';task(async()=>{await load();say('Keymap read from the keyboard.')})};
+$('#write').onclick=()=>task(async()=>{say('Writing…');const n=(await api('/api/keymap',pending())).written;saved=structuredClone(map);history=[];say(`${n} change${n===1?'':'s'} written and verified. The previous keymap is in the backups folder.`)});
+$('#clock').onclick=()=>task(async()=>{say('Setting clock…');say('Display clock set to '+(await api('/api/clock',{})).last_set)});
+$('#save').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({layers:map})],{type:'application/json'}));a.download='abm066-keymap.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+$('#load').onclick=()=>$('#file').click();
+$('#file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{
+ const L=JSON.parse(await f.text()).layers;
+ if(!Array.isArray(L)||L.length!==map.length||!L.every(l=>l.length===8&&l.every(r=>r.length===16&&r.every(c=>Number.isInteger(c)&&c>=0&&c<65536))))throw 0;
+ history.push(structuredClone(map));map=L;draw();say(`Loaded ${f.name}: ${pending().length} differences from the keyboard. Nothing is written yet.`)}
+ catch{say('That is not a keymap file saved by this tool.',true)}};
+addEventListener('beforeunload',e=>{if(pending().length)e.preventDefault()});
+setLocale(localStorage.getItem('labels')||(navigator.language==='en-GB'?'uk':'us'));task(load);
+</script>
+</html>

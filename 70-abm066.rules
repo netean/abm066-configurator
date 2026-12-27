@@ -1,0 +1,3 @@
+# CIDOO ABM066 (USB cable / 2.4G dongle): let the logged-in user configure it.
+KERNEL=="hidraw*", ATTRS{idVendor}=="320f", ATTRS{idProduct}=="5055", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="320f", ATTRS{idProduct}=="5088", TAG+="uaccess"
