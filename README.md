@@ -1,4 +1,5 @@
 # CIDOO ABM066 Keyboard configurator for Linux
+### (may work in other operating systems as well)
 
 Also allows you to update the clock on the led display. It drives me crazy that it can't keep good time and even crazier that the tool to adjust this was Windows only.
 
